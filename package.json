@@ -1,0 +1,1 @@
+{"description":"Boo voice brain for growups.agency — Gemini listen + brain + TTS (Sulafat voice). No dependencies.","engines":{"node":">=18"},"main":"server.js","name":"boo-voice","scripts":{"start":"node server.js"},"version":"1.0.0"}

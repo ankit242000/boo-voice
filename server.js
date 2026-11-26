@@ -23,13 +23,12 @@ const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "";
 
 const BOO_INFO = `
 Company: Growups.agency — founder Ankit Kumar Singh. Contact: call +91 94305 52439, email info@growups.agency, WhatsApp button on the website.
-What we build and own (products):
-- Kaamigo: local services app (plumber, electrician and more) — book trusted local workers.
-- EstateVoice: AI voice agent for real estate dealers — answers buyer calls, books site visits. Price: 5000 rupees per month per dealer. Saves about 30 hours a month (120 leads x 15 minutes each) and costs about 42 rupees per lead.
-- Books App (Masterclass Library): 6 books — Excel, SQL, Power BI, ETL, BigQuery, Python. Price: 299 rupees one-time.
-- SONIC: voice assistant app with a particle orb.
-- Jyotirlabh: astrology app — free, no login.
-- Kanoon Saathi: free legal help app.
+What we build (products):
+- Kaamigo: local services app (plumber, electrician and more) — book trusted local workers. Our own product.
+- EstateVoice: AI voice agent for real estate dealers — answers buyer calls, books site visits. Price: 5000 rupees per month per dealer. Saves about 30 hours a month (120 leads x 15 minutes each) and costs about 42 rupees per lead. Our own product.
+- Books App (Masterclass Library): 6 books — Excel, SQL, Power BI, ETL, BigQuery, Python. Price: 299 rupees one-time. A client application built by Growups.agency.
+- Jyotirlabh: astrology app — free, no login. A client application built by Growups.agency.
+- Kanoon Saathi: free legal help app. A client application built by Growups.agency.
 Services (monthly plans available):
 - AI Agents: AI assistants that talk to customers for a business.
 - App Development: mobile apps built for businesses.
@@ -109,17 +108,36 @@ async function geminiCallWithFallback(models, body) {
   throw lastError || new Error("all models failed");
 }
 
-async function speak(text) {
-  const data = await geminiCallWithFallback(TTS_MODELS, {
+async function speakOnce(model, text) {
+  const data = await geminiCall(model, {
     contents: [{ parts: [{ text }] }],
     generationConfig: {
       responseModalities: ["AUDIO"],
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE } } },
     },
   });
-  const b64 = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-  if (!b64) throw new Error("Gemini TTS returned no audio");
-  return pcmToWav(Buffer.from(b64, "base64"));
+  return data?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data || null;
+}
+
+async function speak(text) {
+  // Gemini TTS sometimes answers HTTP 200 with no audio; retry each model
+  // once on an empty answer before falling through to the next model.
+  let lastError = null;
+  for (const model of TTS_MODELS) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const b64 = await speakOnce(model, text);
+        if (b64) return pcmToWav(Buffer.from(b64, "base64"));
+        console.log(`TTS ${model} attempt ${attempt}: no audio, retrying`);
+        lastError = new Error("Gemini TTS returned no audio");
+      } catch (e) {
+        console.log(`TTS ${model} attempt ${attempt} failed:`, String(e).slice(0, 120));
+        lastError = e;
+        break; // HTTP error on this model: try the next model, not the same one
+      }
+    }
+  }
+  throw lastError || new Error("Gemini TTS returned no audio");
 }
 
 function fallbackReply() {
@@ -144,6 +162,9 @@ function sendJson(res, obj, status = 200, extra = {}) {
 function sendWav(res, wav, say, goTo) {
   res.writeHead(200, {
     "Content-Type": "audio/wav",
+    // Fixed length (never chunked): chunked WAVs were cut off mid-transfer
+    // by the proxy, so some answers never arrived and Boo showed "busy".
+    "Content-Length": wav.length,
     "Access-Control-Allow-Origin": "*",
     "X-Boo-Say": encodeURIComponent(say || ""),
     "X-Boo-Go-To": goTo || "",
